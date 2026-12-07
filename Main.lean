@@ -86,6 +86,13 @@ def primeVectors (params : LatticeParameters) : Fin 4 → E
   | 2 => WithLp.toLp 2 ![(params.u : ℝ), (params.v : ℝ), 1, 0]
   | 3 => WithLp.toLp 2 ![(params.v : ℝ), -(params.u : ℝ), 0, 1]
 
+def primeLattice (params : LatticeParameters) : Submodule ℤ E :=
+  Submodule.span ℤ (Set.range (primeVectors params))
+
+noncomputable def primeLatticeVectors (params : LatticeParameters)
+    : Fin 4 → ↑(primeLattice params) :=
+  fun i => ⟨primeVectors params i, Submodule.subset_span ⟨i, rfl⟩⟩
+
 lemma primeVectors_linear_independent (params : LatticeParameters)
     : LinearIndependent ℝ (primeVectors params) := by
   rw [Fintype.linearIndependent_iff]
@@ -96,7 +103,7 @@ lemma primeVectors_linear_independent (params : LatticeParameters)
   have e3 := congr_arg (fun x : E => x 3) hc
   have hp : (params.p : ℝ) ≠ 0 := Nat.cast_ne_zero.mpr params.hp.ne_zero
   simp [Fin.sum_univ_four, primeVectors] at e0 e1 e2 e3
-  simp [e2, e3, hp] at e0 e1
+  simp [e2, e3, hp]  at e0 e1
   intro i
   fin_cases i
   all_goals grind
@@ -107,15 +114,51 @@ noncomputable def primeVectors_basis (params : LatticeParameters)
   (primeVectors_linear_independent params)
   (by simp only [Fintype.card_fin, finrank_euclideanSpace])
 
-noncomputable def primeLattice_basis (params : LatticeParameters) 
-    : Module.Basis (Fin 4) ℤ E (primeLattice params) :=  sorry
+lemma primeLatticeVectors_linear_independent (params : LatticeParameters) :
+    LinearIndependent ℤ (primeLatticeVectors params) := by
+  rw [Fintype.linearIndependent_iff]
+  have h_li := Fintype.linearIndependent_iff.mp 
+    (primeVectors_linear_independent params)
+  intro c hc
+  let c' : Fin 4 → ℝ := fun i => (c i : ℝ)
+  have hc' : ∑ i, c' i • (primeLatticeVectors params i).val = 0 := by
+    rw [Fin.sum_univ_four] at ⊢ hc
+    dsimp [c']
+    norm_cast
+  specialize h_li c' hc'
+  intro i
+  dsimp [c'] at h_li
+  exact_mod_cast h_li i 
+
+lemma primeLatticeVectors_linear_comb (params : LatticeParameters) :
+    ∀ (x : ↑(primeLattice params)),
+      ∃ c : Fin 4 → ℤ, x = ∑ i, c i • primeLatticeVectors params i := by
+  intro x
+  obtain ⟨c, hc⟩ :=
+    (Submodule.mem_span_range_iff_exists_fun (R := ℤ)).mp x.property
+  rw [eq_comm] at hc
+  use c
+  apply Subtype.ext
+  dsimp [primeLatticeVectors]
+  norm_cast at hc
+
+lemma primeLatticeVectors_span (params : LatticeParameters)
+    : ⊤ ≤ Submodule.span ℤ (Set.range (primeLatticeVectors params)) := by
+  intro x hx
+  obtain ⟨c, hc⟩ := primeLatticeVectors_linear_comb params x
+  rw [hc]
+  exact Submodule.sum_mem _ fun i _ =>
+    Submodule.smul_mem _ _ (Submodule.subset_span ⟨i, rfl⟩)    
+
+noncomputable def primeLattice_basis (params : LatticeParameters) :
+    Module.Basis (Fin 4) ℤ (primeLattice params) :=
+  Module.Basis.mk
+    (primeLatticeVectors_linear_independent params)
+    (primeLatticeVectors_span params)
 
 def primeBasisMatrix (params : LatticeParameters)
     : Matrix (Fin 4) (Fin 4) ℝ :=
   fun i j => primeVectors params j i
-
-def primeLattice (params : LatticeParameters) : Submodule ℤ E :=
-  Submodule.span ℤ (Set.range (primeVectors params))
 
 lemma primeBasisMatrix_det (params : LatticeParameters)
     : (primeBasisMatrix params).det = params.p ^ 2 := by
@@ -127,6 +170,14 @@ lemma primeBasisMatrix_det (params : LatticeParameters)
   rw [B.det_of_isUpperTriangular hut, Fin.prod_univ_four]
   dsimp [B, primeBasisMatrix, primeVectors]
   grind
+
+lemma primeVectors_basis_det (params : LatticeParameters)
+  : (EuclideanSpace.basisFun (Fin 4) ℝ).toBasis.det (primeVectors_basis params) 
+    = (primeBasisMatrix params).det := by
+  rw [Module.Basis.det_apply]
+  congr 1
+  ext i j
+  simp [primeBasisMatrix, primeVectors_basis, Module.Basis.toMatrix_apply]
 
 structure LatticeCongruences (x : E) (params : LatticeParameters) where
   (a b c d : ℤ)
@@ -140,6 +191,100 @@ structure LatticeCongruences (x : E) (params : LatticeParameters) where
   b_congr : (b : ZMod params.p) =
     (params.v : ZMod params.p) * (c : ZMod params.p) -
     (params.u : ZMod params.p) * (d : ZMod params.p)
+
+lemma norm_ge_one_of_int_coords {x : E}
+    (hint : ∀ i : Fin 4, ∃ z : ℤ, x i = (z : ℝ))
+    (hne : x ≠ 0) : 1 ≤ ‖x‖ := by
+  have hcoord : ∃ i : Fin 4, x i ≠ 0 := by
+    by_contra! h
+    apply hne
+    ext i
+    exact h i
+  obtain ⟨i, hi⟩ := hcoord
+  obtain ⟨z, hz⟩ := hint i
+  have hz_ne : z ≠ 0 := by
+    intro hz0
+    apply hi
+    rw [hz, hz0]
+    simp
+  have hz_abs : (1 : ℝ) ≤ |(z : ℝ)| := by
+    have hz_int : (1 : ℤ) ≤ |z| := Int.one_le_abs hz_ne
+    exact_mod_cast hz_int
+  have hcoord_le : |x i| ≤ ‖x‖ := by
+    rw [EuclideanSpace.norm_eq]
+    simp only [Real.norm_eq_abs]
+    have hsum : (x i) ^ 2 ≤ ∑ j : Fin 4, (x j) ^ 2 := by
+      exact Finset.single_le_sum
+        (fun j hj => sq_nonneg (x j))
+        (Finset.mem_univ i)
+    apply (Real.le_sqrt (abs_nonneg (x.ofLp i)) (by positivity)).mpr
+    simp [hsum]
+  rw [hz] at hcoord_le
+  exact le_trans hz_abs hcoord_le
+
+def primeBasisMatrixInt (params : LatticeParameters) :
+    Matrix (Fin 4) (Fin 4) ℤ :=
+  !![params.p, 0, params.u, params.v;
+     0, params.p, params.v, -params.u;
+     0, 0, 1, 0;
+     0, 0, 0, 1]
+
+lemma primeBasisMatrixInt_cast (params : LatticeParameters) :
+  (primeBasisMatrixInt params).map (Int.castRingHom ℝ) =
+    primeBasisMatrix params := by
+  ext i j
+  fin_cases i <;> fin_cases j <;>
+    simp [primeBasisMatrixInt, primeBasisMatrix, primeVectors,
+      WithLp.ofLp_toLp]
+    
+lemma primeBasisMatrix_entry_int (params : LatticeParameters)
+    (i j : Fin 4) :
+    ∃ z : ℤ, primeBasisMatrix params i j = (z : ℝ) := by
+  refine ⟨primeBasisMatrixInt params i j, ?_⟩
+  have h := congrFun (congrFun (primeBasisMatrixInt_cast params) i) j
+  simpa using h.symm
+
+lemma primeLattice_coord_int (params : LatticeParameters)
+    (c : Fin 4 → ℤ) (i : Fin 4) :
+    (∑ j, c j • primeLatticeVectors params j).val.ofLp i =
+      ((Matrix.mulVec (primeBasisMatrixInt params) c) i : ℝ) := by
+  change
+    (WithLp.ofLp (∑ j, c j • (primeVectors params j))) i = _
+  simp only [WithLp.ofLp_sum, WithLp.ofLp_smul, zsmul_eq_mul, Finset.sum_apply, Pi.mul_apply,
+    Pi.intCast_apply]
+  simp only [Matrix.mulVec, dotProduct]
+  change
+    (∑ j : Fin 4, (c j : ℝ) * primeBasisMatrix params i j) = _
+  rw [Int.cast_sum]
+  apply Finset.sum_congr rfl
+  intro j hj
+  obtain ⟨a, ha⟩ := primeBasisMatrix_entry_int params i j
+  have ha' : a = primeBasisMatrixInt params i j := by
+    have h := congrFun (congrFun (primeBasisMatrixInt_cast params) i) j
+    have h' : (a : ℝ) =
+        (primeBasisMatrixInt params i j : ℝ) := by
+      calc
+        (a : ℝ) = primeBasisMatrix params i j := ha.symm
+        _ = (primeBasisMatrixInt params i j : ℝ) := by
+          simpa [Matrix.map_apply] using h.symm
+    exact_mod_cast h'
+  rw [ha, ← ha']
+  push_cast
+  rw [mul_comm]  
+
+lemma primeLattice_norm_ge_one {params : LatticeParameters} {x : primeLattice params}
+    (h_ne : x ≠ 0) : 1 ≤ ‖x‖ := by
+  obtain ⟨c, hc⟩ := primeLatticeVectors_linear_comb params x
+  let z : Fin 4 → ℤ := Matrix.mulVec (primeBasisMatrixInt params) c
+  apply norm_ge_one_of_int_coords
+  · intro i 
+    use z i
+    rw [← primeLattice_coord_int]
+    exact congrArg (fun y : E => y.ofLp i) (congrArg Subtype.val hc)
+  · intro hx
+    apply h_ne
+    apply Subtype.ext
+    exact hx
 
 lemma primeLattice_mem_iff (x : E) (params : LatticeParameters)
     : x ∈ primeLattice params ↔ Nonempty (LatticeCongruences x params) := by
@@ -213,19 +358,162 @@ lemma primeLattice_norm_dvd {x : E} {params : LatticeParameters}
     grind
 
 
+instance primeLattice_discrete (params : LatticeParameters)
+    : DiscreteTopology ↑(primeLattice params) := by sorry
 
+instance primeLattice_isZLattice (params : LatticeParameters)
+    : IsZLattice ℝ (primeLattice params) := by sorry
 
-lemma primeLattice_covolume (params : LatticeParameters) 
-    : ZLattice.covolume (primeLattice params) = params.p ^ 2 := by sorry
-  --rw [ZLattice.covolume_eq_det_mul_measureReal (L := primeLattice params) (b := primeLattice_basis params) (b₀ := primeVectors_basis params)]
-    --#check ZLattice.covolume_eq_det_mul_measureReal
-    --    let b := primeBasisMatrix params
-    --rw [ZLattice.covolume_eq_det (primeLattice params) (primeVectors_basis params)]
-      
+lemma fundamentalDomain_volume :
+    MeasureTheory.volume
+      (ZSpan.fundamentalDomain
+        (EuclideanSpace.basisFun (Fin 4) ℝ).toBasis) = 1 := by sorry
 
-lemma primeLattice_exists_nonzero_mem_ball (params : LatticeParameters) 
-    : ∃ x ∈ primeLattice params, x ≠ 0 ∧ ‖x‖ ^ 2 < 2 * params.p := by sorry 
+lemma primeLattice_covolume' (params : LatticeParameters)
+    : ZLattice.covolume (primeLattice params) = params.p ^ 2 := by 
+  rw [ZLattice.covolume_eq_det_mul_measureReal (L := primeLattice params) 
+      (b := primeLattice_basis params) (b₀ := primeVectors_basis params) 
+      (MeasureTheory.volume)]
+  let b₀ := (EuclideanSpace.basisFun (Fin 4) ℝ).toBasis
+  rw [ZSpan.measureReal_fundamentalDomain (b := primeVectors_basis params)
+      (μ := MeasureTheory.volume) (b₀ := b₀)] 
+  have hfun : (Subtype.val ∘ ⇑(primeLattice_basis params)) = 
+      ↑(primeVectors_basis params) := by
+    funext i
+    change ((primeLattice_basis params) i).val = primeVectors_basis params i
+    simp [primeLattice_basis, primeLatticeVectors, primeVectors_basis]
+  rw [hfun, Module.Basis.det_self, abs_one, one_mul]
+  simp [b₀, primeVectors_basis_det, primeBasisMatrix_det]
+  
 
+#check ZLattice.covolume_eq_det
+#check ZLattice.covolume_eq_measure_fundamentalDomain
+
+lemma primeLattice_covolume (params : LatticeParameters)
+    : ENNReal.ofReal (ZLattice.covolume (primeLattice params)) =
+        ENNReal.ofReal ((params.p : ℝ) ^ 2) := by
+  rw [ZLattice.covolume_eq_det_mul_measure
+    (L := primeLattice params)
+    (b := primeLattice_basis params)
+    (b₀ := primeVectors_basis params)
+    (MeasureTheory.volume)]
+  let b₀ := (EuclideanSpace.basisFun (Fin 4) ℝ).toBasis
+  rw [ZSpan.measure_fundamentalDomain
+    (b := primeVectors_basis params)
+    (μ := MeasureTheory.volume)
+    (b₀ := b₀)]
+  have hfun :
+      (Subtype.val ∘ ⇑(primeLattice_basis params)) =
+        ⇑(primeVectors_basis params) := by
+    funext i
+    change ((primeLattice_basis params) i).val =
+      primeVectors_basis params i
+    simp [primeLattice_basis, primeLatticeVectors, primeVectors_basis]
+  rw [hfun, Module.Basis.det_self, abs_one, one_mul]
+  simp [b₀, fundamentalDomain_volume,
+    primeVectors_basis_det, primeBasisMatrix_det, abs_sq]
+
+lemma volume_ball (x : E) (r : ℝ) (hr : 0 ≤ r)
+    : MeasureTheory.volume (Metric.ball x r) = ENNReal.ofReal (Real.pi ^ 2 / 2 * r ^ 4) := by
+  have hdim : Module.finrank ℝ (EuclideanSpace ℝ (Fin 4)) = 2 * 2 := by
+    simp
+  rw [InnerProductSpace.volume_ball_of_dim_even hdim]
+  norm_num [Nat.factorial]
+  rw [←ENNReal.ofReal_pow hr, ←ENNReal.ofReal_mul (by positivity)]
+  congr 1
+  grind
+  
+lemma primeLattice_exists_nonzero_mem_ball (params : LatticeParameters)
+    : ∃ x ∈ primeLattice params, x ≠ 0 ∧ ‖x‖ ^ 2 < 2 * params.p := by 
+  let B : Set E := Metric.ball (0 : E) (Real.sqrt (2 * params.p))
+  let : Countable (Fin 4 →₀ ℤ) := inferInstance
+  let : Countable ↥(primeLattice params) :=
+    Function.Injective.countable
+      (primeLattice_basis params).repr.injective
+  have h_span : Submodule.span ℤ (Set.range (primeVectors params)) 
+      = primeLattice params := by rfl
+  have h_range :
+      Set.range ⇑(primeVectors_basis params) =
+        Set.range (primeVectors params) := by
+    congr 1
+    funext i
+    simp [primeVectors_basis]  
+  have h_fund :
+    MeasureTheory.IsAddFundamentalDomain
+      (↑(primeLattice params))
+      (ZSpan.fundamentalDomain (primeVectors_basis params))
+      MeasureTheory.volume := by
+    rw [← h_span, ←h_range]
+    exact ZSpan.isAddFundamentalDomain (primeVectors_basis params) MeasureTheory.volume
+  have h_symm : ∀ x ∈ B, -x ∈ B := by
+    intro x hx
+    change dist (-x) 0 < _ 
+    rw [dist_zero_right, norm_neg]
+    change dist x 0 < _ at hx
+    rwa [dist_zero_right] at hx
+  have h_conv : Convex ℝ B := convex_ball (0 : E) (Real.sqrt (2 * params.p))
+  have h_volume_real :
+      (MeasureTheory.volume
+        (ZSpan.fundamentalDomain (primeVectors_basis params))).toReal * 2 ^ 4 <
+      Real.pi ^ 2 / 2 * Real.sqrt (2 * (params.p : ℝ)) ^ 4 := by
+    have hv := volume_ball (0 : E) (Real.sqrt (2 * params.p)) (by norm_num)
+    change
+      MeasureTheory.volume.real
+          (ZSpan.fundamentalDomain (primeVectors_basis params)) * 2 ^ 4 <
+        Real.pi ^ 2 / 2 * Real.sqrt (2 * (params.p : ℝ)) ^ 4
+    rw [ZSpan.measureReal_fundamentalDomain
+      (b := primeVectors_basis params)
+      (μ := MeasureTheory.volume)
+      (b₀ := (EuclideanSpace.basisFun (Fin 4) ℝ).toBasis)]
+    rw [fundamentalDomain_volume, primeVectors_basis_det, primeBasisMatrix_det, abs_sq]
+    simp only [mul_one, Nat.ofNat_nonneg, Real.sqrt_mul]
+    have h_pos : (0 : ℝ) < params.p := by exact_mod_cast params.hp.pos
+    have h_pi : (3 : ℝ) < Real.pi := Real.pi_gt_three
+    have h_sqrt : (Real.sqrt 2 * Real.sqrt (params.p : ℝ)) ^ 4 =
+        4 * (params.p : ℝ) ^ 2 := by
+      have h_sq : ∀ (x : ℝ), x ^ 4 = (x ^ 2) ^ 2 := by 
+        intro x
+        rw [show 4 = 2 * 2 by rfl, pow_mul x 2 2]
+      rw [←Real.sqrt_mul (by norm_num : (0 : ℝ) ≤ 2), h_sq]
+      rw [Real.sq_sqrt (by norm_num : (0 : ℝ) ≤ (2 * params.p))]
+      ring
+    nlinarith [sq_nonneg (Real.pi - 3)]
+  let F := ZSpan.fundamentalDomain (primeVectors_basis params)
+  have h_F :
+      MeasureTheory.volume
+        (ZSpan.fundamentalDomain (primeVectors_basis params)) =
+        ENNReal.ofReal ((params.p : ℝ) ^ 2) := by
+    rw [ZSpan.measure_fundamentalDomain
+      (b := primeVectors_basis params)
+      (μ := MeasureTheory.volume)
+      (b₀ := (EuclideanSpace.basisFun (Fin 4) ℝ).toBasis)]
+    rw [fundamentalDomain_volume, primeVectors_basis_det,
+      primeBasisMatrix_det, abs_sq]
+    norm_num
+  have h_volume :
+      MeasureTheory.volume F * 2 ^ (Module.finrank ℝ E) < MeasureTheory.volume B := by
+    have h := (ENNReal.ofReal_lt_ofReal_iff (by positivity [params.hp.pos])).mpr h_volume_real
+    sorry
+  dsimp [F] at h_volume
+  obtain ⟨a, ha_ne, ha_mem⟩ :=
+    MeasureTheory.exists_ne_zero_mem_lattice_of_measure_mul_two_pow_lt_measure
+      (μ := MeasureTheory.volume)
+      (F := ZSpan.fundamentalDomain (primeVectors_basis params))
+      (s := B)
+      (L := (primeLattice params).toAddSubgroup)
+      h_fund
+      h_symm
+      h_conv
+      h_volume
+  use a
+  simp only [Nat.ofNat_nonneg, Real.sqrt_mul, Metric.mem_ball, dist_zero_right, B] at ha_mem
+  have h_norm : 1 ≤ ‖(a : E)‖ := primeLattice_norm_ge_one ha_ne
+  have h_sq_norm : ‖(a : E)‖ ^ 2 < ((Real.sqrt 2) * (Real.sqrt params.p)) ^ 2 := by
+    simp [sq]
+    nlinarith [h_norm, ha_mem]
+  rw [←Real.sqrt_mul (by grind)] at h_sq_norm
+  rw [Real.sq_sqrt (by positivity [params.hp.pos])] at h_sq_norm
+  exact ⟨a.property, (by exact_mod_cast ha_ne), (by nlinarith [h_sq_norm])⟩ 
 
 -- Helpers and main result
 
@@ -249,14 +537,37 @@ lemma isSumFourSquares_prime {p : ℕ} (hp : Nat.Prime p) : IsSumFourSquares p :
   obtain ⟨u, v, h⟩ := exists_sq_sum_eq_neg_one hp 
   have : NeZero p := ⟨hp.ne_zero⟩
   let params : LatticeParameters := ⟨p, u.val, v.val, hp, (by simpa using h)⟩ 
-  obtain ⟨x, h_mem, h_gt, h_t⟩ := primeLattice_exists_nonzero_mem_ball params
+  obtain ⟨x, h_mem, h_gt, h_lt⟩ := primeLattice_exists_nonzero_mem_ball params
+  have h_gt' : (0 : ℤ) < ‖x‖ ^ 2 := sq_pos_of_pos (norm_pos_iff.mpr h_gt)
+  obtain ⟨norm, ⟨h_norm, h_div⟩⟩ := primeLattice_norm_dvd h_mem
+  obtain ⟨k, hk⟩ := h_div
+  have h : k = 1 := by 
+    by_contra h'
+    rcases Int.ne_iff_lt_or_gt.mp h' with h_lt_one | h_gt_one
+    · have h_norm_nonpos : params.p * k ≤ 0 := mul_nonpos_iff.mpr
+        (Or.inl (And.intro (by grind) (by grind)))
+      have h_norm_pos : (0 : ℤ) < (norm : ℤ) := by 
+        rw [h_norm] at h_gt'
+        exact_mod_cast h_gt'
+      nlinarith 
+    · have h_norm_ge : ↑norm ≥ (2 : ℤ) * ↑params.p := by 
+        rw [h_norm] at h_lt 
+        rw [mul_comm] at hk
+        rw [hk, ge_iff_le] 
+        exact (Int.mul_le_mul_right (by grind)).mpr (by grind)
+      have h_norm_lt' : (norm : ℝ) < ((2 * params.p) : ℝ) := by 
+        rw [h_norm] at h_lt
+        exact h_lt
+      have h_norm_lt := by exact_mod_cast h_norm_lt'          
+      push_cast at h_norm_lt
+      nlinarith 
+  rw [hk, h, mul_one, EuclideanSpace.norm_sq_eq, Fin.sum_univ_four, eq_comm] at h_norm
+  obtain ⟨hc⟩ := (primeLattice_mem_iff x params).mp h_mem
+  repeat rw [Real.norm_eq_abs, sq_abs] at h_norm
+  rw [hc.hx0, hc.hx1, hc.hx2, hc.hx3] at h_norm
+  use hc.a, hc.b, hc.c, hc.d
+  exact_mod_cast h_norm
   
-
-
-  --let params : LatticeParameters := ⟨p, u.val, v.val, hp, (by simpa using huv)⟩ 
-  
-  --obtain ⟨x, hx⟩ :=  
-
 theorem isSumFourSquares {n : ℕ} : IsSumFourSquares n := by
   induction n using Nat.strong_induction_on with
   | ind n ih =>
